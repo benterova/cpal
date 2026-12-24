@@ -240,9 +240,10 @@ impl Device {
             properties.insert(*pw::keys::TARGET_OBJECT, self.object_serial.to_string());
         }
 
-        // Group input and output nodes so PipeWire schedules them in the same quantum,
-        // preventing phase drift between simultaneous input/output streams.
-        properties.insert("node.group", format!("cpal-{}", std::process::id()));
+        // No "node.group" here. Upstream puts all streams of a process in one group, so an app
+        // that records and plays has the microphone's clock drive the speaker as well. On the
+        // Tab A9+ the two then pull each other down: both sound devices run dry again and again,
+        // and a call is nothing but crackle. Without a group each device keeps its own clock.
 
         if let BufferSize::Fixed(buffer_size) = config.buffer_size {
             properties.insert(
@@ -1296,5 +1297,22 @@ mod test {
             ..Default::default()
         };
         assert_eq!(node.default_metadata_key(), None);
+    }
+
+    #[test]
+    fn a_recording_and_a_playing_stream_share_no_group() {
+        use crate::{BufferSize, StreamConfig};
+
+        let config = StreamConfig {
+            channels: 1,
+            sample_rate: 48_000,
+            buffer_size: BufferSize::Default,
+        };
+        for direction in [DeviceDirection::Input, DeviceDirection::Output] {
+            let properties =
+                Device::default().pw_properties(direction, &config, &Identity::default(), "call");
+            assert_eq!(properties.get("node.group"), None);
+            assert_eq!(properties.get(*pipewire::keys::MEDIA_NAME), Some("call"));
+        }
     }
 }
